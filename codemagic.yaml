@@ -1,0 +1,75 @@
+workflows:
+  android-release:
+    name: Fit65 Pro Android release
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
+        - $HOME/.gradle/caches
+    scripts:
+      - name: Prepare Flutter project (works with extracted files OR an uploaded ZIP)
+        script: |
+          set -euo pipefail
+          echo "Repository root: $(pwd)"
+          if [ ! -f pubspec.yaml ]; then
+            ARCHIVE="$(ls -1 Fit65*.zip 2>/dev/null | head -n 1 || true)"
+            if [ -z "$ARCHIVE" ]; then
+              echo "ERROR: No pubspec.yaml and no Fit65*.zip in the repository root."
+              echo "Upload Fit65_Pro_Complete_Source.zip (or the extracted project files) to the repository root."
+              ls -la
+              exit 1
+            fi
+            echo "Extracting $ARCHIVE into the repository root..."
+            unzip -oq "$ARCHIVE" -d .
+          fi
+          for required in pubspec.yaml lib/main.dart tool/patch_android.py; do
+            test -f "$required" || { echo "ERROR: required project file missing: $required"; ls -la; exit 1; }
+          done
+          grep -Eq '^name:[[:space:]]*fit65_pro[[:space:]]*$' pubspec.yaml || { echo "ERROR: unexpected package name in pubspec.yaml"; exit 1; }
+          echo "Project root checks passed."
+      - name: Create Android platform files if missing or incomplete
+        script: |
+          set -euo pipefail
+          if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ] || { [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; }; then
+            echo "Generating Android scaffold with the installed Flutter SDK..."
+            TMP="$(mktemp -d)"
+            flutter create --platforms=android --org com.fit65 --project-name fit65_pro "$TMP/scaffold"
+            rm -rf android
+            mkdir -p android
+            cp -R "$TMP/scaffold/android/." android/
+            rm -rf "$TMP"
+          fi
+          chmod +x android/gradlew
+          echo "Android project present."
+      - name: Configure Android for notifications (idempotent)
+        script: |
+          set -euo pipefail
+          python3 tool/patch_android.py
+      - name: Resolve Flutter dependencies
+        script: |
+          set -euo pipefail
+          flutter --version
+          flutter pub get
+      - name: Format Dart files
+        script: |
+          set -euo pipefail
+          dart format .
+      - name: Static analysis
+        script: |
+          set -euo pipefail
+          flutter analyze --no-pub --no-fatal-infos
+      - name: Run automated tests
+        script: |
+          set -euo pipefail
+          flutter test --no-pub --reporter expanded
+      - name: Build Android release APK
+        script: |
+          set -euo pipefail
+          flutter build apk --release --no-pub
+          test -s build/app/outputs/flutter-apk/app-release.apk
+          ls -lh build/app/outputs/flutter-apk/app-release.apk
+    artifacts:
+      - build/app/outputs/flutter-apk/*.apk
