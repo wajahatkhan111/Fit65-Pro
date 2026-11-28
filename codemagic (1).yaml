@@ -1,0 +1,53 @@
+workflows:
+  android-release:
+    name: Fit65 Pro Android release
+    max_build_duration: 60
+    # Free individual Codemagic plans support mac_mini_m2.
+    # Linux X2 requires billing to be enabled.
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+    scripts:
+      - name: Prepare and verify Flutter project root
+        script: |
+          set -e
+          if [ ! -f pubspec.yaml ]; then
+            ARCHIVE="Fit65_Pro_Complete_Source.zip"
+            if [ -f "$ARCHIVE" ]; then
+              echo "Flutter project files not found at repository root. Extracting $ARCHIVE..."
+              unzip -oq "$ARCHIVE" -d .
+            else
+              echo "ERROR: pubspec.yaml is missing and $ARCHIVE was not found. Upload the source ZIP and codemagic.yaml to the repository root."
+              exit 1
+            fi
+          fi
+          if [ ! -f pubspec.yaml ]; then echo "ERROR: pubspec.yaml is still missing after extraction."; exit 1; fi
+          if [ ! -f lib/main.dart ]; then echo "ERROR: lib/main.dart is missing at project root."; exit 1; fi
+          if [ ! -d android ]; then echo "ERROR: android/ directory is missing."; exit 1; fi
+          echo "Flutter project root verified: $(pwd)"
+      - name: Complete Android Gradle wrapper if needed
+        script: |
+          set -e
+          if [ ! -f android/gradlew ] || [ ! -f android/gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "Android Gradle wrapper is incomplete; generating standard Android platform files for this build."
+            TMP_ANDROID_DIR=$(mktemp -d)
+            flutter create --platforms=android --org com.fit65 --project-name pro "$TMP_ANDROID_DIR/scaffold"
+            rm -rf android
+            mkdir -p android
+            cp -R "$TMP_ANDROID_DIR/scaffold/android/." android/
+            rm -rf "$TMP_ANDROID_DIR"
+          else
+            echo "Complete Android Gradle wrapper found; keeping the checked-in Android platform."
+          fi
+      - name: Install dependencies
+        script: flutter pub get
+      - name: Check Dart formatting
+        script: dart format --set-exit-if-changed .
+      - name: Static analysis
+        script: flutter analyze
+      - name: Run tests
+        script: flutter test
+      - name: Build release APK
+        script: flutter build apk --release
+    artifacts:
+      - build/app/outputs/flutter-apk/*.apk
